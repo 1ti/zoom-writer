@@ -1,0 +1,178 @@
+apply plugin: "com.android.application"
+apply plugin: "org.jetbrains.kotlin.android"
+apply plugin: "com.facebook.react"
+
+// Custom task: Build APK and remove specified so libraries
+// Common method: Process APK and remove specified so files
+def processCustomApk(String buildType) {
+    println "Build type: ${buildType}"
+    
+    def apkDir = file("${buildDir}/outputs/apk/${buildType}")
+    def originalApk = file("${apkDir}/app-${buildType}.apk")
+    def customApk = file("${apkDir}/app-${buildType}-custom.apk")
+    
+    if (!originalApk.exists()) {
+        throw new GradleException("Original APK file does not exist: ${originalApk.absolutePath}")
+    }
+    
+    println "Starting to process ${buildType.toUpperCase()} APK: ${originalApk.absolutePath}"
+    
+    // Create temporary directory
+    def tempDir = file("${buildDir}/temp/apk-custom-${buildType}")
+    if (tempDir.exists()) {
+        delete tempDir
+    }
+    tempDir.mkdirs()
+    
+    try {
+        // Extract APK
+        copy {
+            from zipTree(originalApk)
+            into tempDir
+        }
+        
+        def libDir = file("${tempDir}/lib")
+        if (libDir.exists()) {
+            println "Processing lib directory: ${libDir.absolutePath}"
+            
+            // 1. Delete all architecture directories except arm64-v8a
+            libDir.listFiles().each { archDir ->
+                if (archDir.isDirectory() && archDir.name != 'arm64-v8a') {
+                    println "Deleting architecture directory: ${archDir.name}"
+                    delete archDir
+                }
+            }
+            
+            // 2. Delete specified so files in arm64-v8a directory
+            def arm64Dir = file("${libDir}/arm64-v8a")
+            if (arm64Dir.exists()) {
+                def filesToDelete = [
+                    'libc++_shared.so',
+                    'libfbjni.so',
+                    'libhermes.so',
+                    'libhermestooling.so',
+                    'libimagepipeline.so',
+                    'libjsi.so',
+                    'libnative-filters.so',
+                    'libnative-imagetranscoder.so',
+                    'libreactnative.so'
+                ]
+                
+                filesToDelete.each { fileName ->
+                    def soFile = file("${arm64Dir}/${fileName}")
+                    if (soFile.exists()) {
+                        println "Deleting so file: ${fileName}"
+                        delete soFile
+                    } else {
+                        println "So file does not exist, skipping: ${fileName}"
+                    }
+                }
+                
+                // Display remaining so files
+                println "Remaining files in arm64-v8a directory:"
+                arm64Dir.listFiles().each { file ->
+                    if (file.isFile()) {
+                        println "  - ${file.name}"
+                    }
+                }
+            } else {
+                println "arm64-v8a directory does not exist"
+            }
+        } else {
+            println "lib directory does not exist"
+        }
+        
+        // Repackage APK
+        ant.zip(destfile: customApk, basedir: tempDir)
+        
+        println "Custom ${buildType.toUpperCase()} APK generated: ${customApk.absolutePath}"
+        println "Original APK size: ${(originalApk.length() / 1024 / 1024).round(2)} MB"
+        println "Custom APK size: ${(customApk.length() / 1024 / 1024).round(2)} MB"
+        
+    } finally {
+        // Clean up temporary directory
+        delete tempDir
+    }
+}
+
+// Use Gradle configuration to avoid duplication
+['Debug', 'Release'].each { variant ->
+    def buildType = variant.toLowerCase()
+    
+    tasks.register("buildCustomApk${variant}") {
+        group = 'custom'
+        description = "Builds the ${variant} APK without the libraries the plugin host already has"
+        dependsOn "assemble${variant}"
+        
+        doLast {
+            processCustomApk(buildType)
+        }
+    }
+}
+
+
+react {
+    // The JS bundle ships beside the APK (buildPlugin.sh), so no variant needs one inside.
+    debuggableVariants = ["debug", "release"]
+    autolinkLibrariesWithApp()
+}
+
+android {
+    ndkVersion rootProject.ext.ndkVersion
+    buildToolsVersion rootProject.ext.buildToolsVersion
+    compileSdk rootProject.ext.compileSdkVersion
+
+    namespace "com.zoomwriter"
+    defaultConfig {
+        applicationId "com.zoomwriter"
+        minSdkVersion rootProject.ext.minSdkVersion
+        targetSdkVersion rootProject.ext.targetSdkVersion
+        versionCode 1
+        versionName "1.0.0"
+    }
+    signingConfigs {
+        debug {
+            storeFile file('debug.keystore')
+            storePassword 'android'
+            keyAlias 'androiddebugkey'
+            keyPassword 'android'
+        }
+    }
+    buildTypes {
+        debug {
+            signingConfig signingConfigs.debug
+        }
+        release {
+            // The plugin host loads the APK's code without installing it, so the signature isn't checked.
+            signingConfig signingConfigs.debug
+            minifyEnabled false
+        }
+    }
+
+    aaptOptions {
+        additionalParameters '--allow-reserved-package-id', '--package-id', '0x6f' // apart from the host's own resources
+    }
+}
+
+dependencies {
+    // The version of react-native is set by the React Native Gradle Plugin
+    implementation("com.facebook.react:react-android")
+
+    implementation("com.facebook.react:hermes-android")
+    // NOTE's element classes (StrokeInsert); the plugin host has them at run time.
+    compileOnly files("../../node_modules/sn-plugin-lib/android/libs/plugincommonlib.aar")
+}
+
+// The Rust core (../../rust), built for the device's ABI into jniLibs before every build.
+def rustDir = file("../../rust")
+tasks.register("cargoBuild", Exec) {
+    workingDir rustDir
+    environment "ANDROID_NDK_HOME", System.getenv("ANDROID_NDK_HOME") ?: new File(android.sdkDirectory, "ndk").listFiles().sort().last().absolutePath
+    // Panic messages name source files: without the builder's home folder.
+    environment "RUSTFLAGS", "--remap-path-prefix=${System.getProperty("user.home")}=~"
+    commandLine "cargo", "ndk", "-t", "arm64-v8a", "-o", file("src/main/jniLibs").absolutePath, "build", "--release"
+    inputs.dir(new File(rustDir, "src"))
+    inputs.files(new File(rustDir, "Cargo.toml"), new File(rustDir, "Cargo.lock"))
+    outputs.dir(file("src/main/jniLibs"))
+}
+preBuild.dependsOn "cargoBuild"

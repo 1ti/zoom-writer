@@ -1,0 +1,41 @@
+# Dependencies
+node_modules/
+
+# Build output
+build/
+target/
+jniLibs/
+.gradle/
+.kotlin/
+.cxx/
+.externalNativeBuild/
+*.apk
+*.aab
+*.npk
+*.snplg
+*.jsbundle
+.metro-health-check*
+*.tsbuildinfo
+
+# Logs, dumps, coverage
+*.log
+*.hprof
+coverage/
+
+# This machine's settings, secrets and signing keys (the debug key is Android's public one)
+local.properties
+.env*
+*.keystore
+*.jks
+!debug.keystore
+
+# Editors and systems
+.idea/
+.vscode/
+*.iml
+*.swp
+.DS_Store
+Thumbs.db
+
+# Claude Code's local settings
+.claude/

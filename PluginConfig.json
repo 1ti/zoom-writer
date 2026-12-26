@@ -1,0 +1,16 @@
+{
+  "name": "Zoom Writer",
+  "desc": "Write large at the bottom of the screen, small on the page",
+  "iconPath": "assets/icon.png",
+  "versionName": "1.0.0",
+  "versionCode": "83",
+  "pluginID": "utmtyw4chxsngdvc",
+  "pluginKey": "zoomwriter",
+  "jsMainPath": "index",
+  "author": "Wolfgang",
+  "uses-permissions": [
+    "plugin.permission.FILE:READ",
+    "plugin.permission.FILE:WRITE",
+    "plugin.permission.FILE:DELETE"
+  ]
+}
